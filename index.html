@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Geomagnetic Storm Watch · 3D</title>
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+<style>
+  :root { --bg:#0b1020; --card:#131a2e; --text:#e6e9f2; --muted:#8a93ad; --line:#24304f; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 system-ui, sans-serif; }
+  header { padding:24px 28px 8px; }
+  h1 { margin:0; font-size:22px; }
+  .sub { color:var(--muted); font-size:13px; }
+  .badges { display:flex; flex-wrap:wrap; gap:10px; padding:12px 28px; }
+  .badge { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 14px; min-width:120px; }
+  .badge b { display:block; font-size:22px; }
+  .badge span { color:var(--muted); font-size:12px; }
+  main { display:grid; grid-template-columns:repeat(auto-fit, minmax(520px, 1fr)); gap:16px; padding:12px 28px 28px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; }
+  .card h2 { margin:0 0 2px; font-size:16px; }
+  .card p { margin:0 0 8px; color:var(--muted); font-size:13px; }
+  .plot { height:460px; }
+  #rationale { color:var(--text); }
+  footer { padding:0 28px 28px; color:var(--muted); font-size:12px; }
+  a { color:#7fb2ff; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Geomagnetic Storm Watch</h1>
+  <div class="sub">Live data from <a href="https://www.swpc.noaa.gov/">NOAA SWPC</a>. Drag to rotate 3D charts. <span id="updated"></span></div>
+</header>
+
+<section class="badges" id="badges"></section>
+
+<main>
+  <div class="card">
+    <h2>Kp: past 7 days + 3-day forecast</h2>
+    <p>Bar height = Kp. Kp 5+ = storm (G1–G5).</p>
+    <div id="kp3d" class="plot"></div>
+    <p id="rationale"></p>
+  </div>
+  <div class="card">
+    <h2>Aurora oval (OVATION model)</h2>
+    <p>Forecast aurora probability, ~30–90 min ahead.</p>
+    <div id="aurora" class="plot"></div>
+  </div>
+  <div class="card">
+    <h2>Solar wind magnetic field, last 24 h</h2>
+    <p>Time × By × Bz (GSM), colour = wind speed. Southward Bz (below 0) drives storms.</p>
+    <div id="imf3d" class="plot"></div>
+  </div>
+  <div class="card">
+    <h2>WSA-Enlil forecast vs measured wind speed</h2>
+    <p>Model prediction at Earth (incl. CME arrivals) against L1 measurements.</p>
+    <div id="enlil" class="plot"></div>
+  </div>
+  <div class="card">
+    <h2>Archive: speed × density × Bz</h2>
+    <p>Hourly snapshots saved by the GitHub Action. Colour = Kp. Grows over time.</p>
+    <div id="hist3d" class="plot"></div>
+  </div>
+</main>
+
+<footer>Sources: services.swpc.noaa.gov (Kp, RTSW, OVATION, Enlil, NOAA scales). Not an official forecast product.</footer>
+
+<script>
+const SWPC = "https://services.swpc.noaa.gov/";
+const getJSON = (u) => fetch(u, { cache: "no-store" }).then((r) => { if (!r.ok) throw new Error(u + " " + r.status); return r.json(); });
+const getText = (u) => fetch(u, { cache: "no-store" }).then((r) => r.text());
+const utc = (t) => new Date(t.endsWith("Z") ? t : t + "Z");
+
+const FONT = { color: "#e6e9f2", size: 11 };
+const AX = { gridcolor: "#24304f", zerolinecolor: "#3a4a75", color: "#8a93ad" };
+const BASE = { paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)", font: FONT, margin: { l: 0, r: 0, t: 10, b: 0 } };
+const CFG = { responsive: true, displaylogo: false };
+// Kp colours: quiet → G1 … G5
+const KP_SCALE = [[0, "#2d6a4f"], [4 / 9, "#52b788"], [5 / 9, "#f4d35e"], [6 / 9, "#f4a259"], [7 / 9, "#e76f51"], [8 / 9, "#d62828"], [1, "#6a040f"]];
+
+function show(id, err) {
+  document.getElementById(id).innerHTML = `<p style="padding:20px">Could not load: ${err.message}</p>`;
+}
+
+// ---- Status badges ------------------------------------------------------
+async function badges(mag, wind) {
+  const s = (await getJSON(SWPC + "products/noaa-scales.json"))["0"];
+  const latest = (rows, k) => rows.find((r) => r.active && r[k] != null)?.[k];
+  const bz = latest(mag, "bz_gsm"), v = latest(wind, "proton_speed"), n = latest(wind, "proton_density");
+  const items = [
+    ["G" + s.G.Scale, "Geomagnetic storm"],
+    ["S" + s.S.Scale, "Radiation storm"],
+    ["R" + s.R.Scale, "Radio blackout"],
+    [bz?.toFixed(1) + " nT", "Bz (GSM)"],
+    [Math.round(v) + " km/s", "Wind speed"],
+    [n?.toFixed(1) + " p/cm³", "Density"],
+  ];
+  document.getElementById("badges").innerHTML = items.map(([b, l]) => `<div class="badge"><b>${b}</b><span>${l}</span></div>`).join("");
+  document.getElementById("updated").textContent = `Scales as of ${s.DateStamp} ${s.TimeStamp} UTC.`;
+}
+
+// ---- Kp 3D bars ---------------------------------------------------------
+function bars3d(cells) {
+  // cells: [{x, y, z}] → one mesh3d of boxes
+  const X = [], Y = [], Z = [], I = [], J = [], K = [], C = [];
+  const w = 0.4, faces = [[0,1,2],[0,2,3],[4,5,6],[4,6,7],[0,1,5],[0,5,4],[1,2,6],[1,6,5],[2,3,7],[2,7,6],[3,0,4],[3,4,7]];
+  cells.forEach(({ x, y, z }, n) => {
+    const h = Math.max(z, 0.05);
+    [[x - w, y - w, 0], [x + w, y - w, 0], [x + w, y + w, 0], [x - w, y + w, 0],
+     [x - w, y - w, h], [x + w, y - w, h], [x + w, y + w, h], [x - w, y + w, h]].forEach(([a, b, c]) => { X.push(a); Y.push(b); Z.push(c); C.push(z); });
+    faces.forEach(([a, b, c]) => { I.push(n * 8 + a); J.push(n * 8 + b); K.push(n * 8 + c); });
+  });
+  return { type: "mesh3d", x: X, y: Y, z: Z, i: I, j: J, k: K, intensity: C, colorscale: KP_SCALE, cmin: 0, cmax: 9,
+           flatshading: true, colorbar: { title: "Kp", thickness: 10 }, hoverinfo: "skip" };
+}
+
+async function kpChart() {
+  const rows = await getJSON(SWPC + "products/noaa-planetary-k-index-forecast.json");
+  const days = [...new Set(rows.map((r) => r.time_tag.slice(0, 10)))];
+  const slots = ["00", "03", "06", "09", "12", "15", "18", "21"];
+  const cells = rows.map((r) => ({ x: days.indexOf(r.time_tag.slice(0, 10)), y: utc(r.time_tag).getUTCHours() / 3, z: r.kp, r }));
+  const firstPred = days.indexOf(rows.find((r) => r.observed === "predicted")?.time_tag.slice(0, 10));
+  const hover = {
+    type: "scatter3d", mode: "markers", marker: { size: 2, opacity: 0 },
+    x: cells.map((c) => c.x), y: cells.map((c) => c.y), z: cells.map((c) => c.z),
+    text: cells.map((c) => `${c.r.time_tag.replace("T", " ").slice(0, 16)} UTC<br>Kp ${c.r.kp} (${c.r.observed})${c.r.noaa_scale ? " · " + c.r.noaa_scale : ""}`),
+    hoverinfo: "text", showlegend: false,
+  };
+  Plotly.newPlot("kp3d", [bars3d(cells), hover], {
+    ...BASE,
+    scene: {
+      xaxis: { ...AX, title: firstPred >= 0 ? `day (forecast from ${days[firstPred].slice(5)})` : "day", tickvals: days.map((_, i) => i), ticktext: days.map((d) => d.slice(5)) },
+      yaxis: { ...AX, title: "UTC", tickvals: slots.map((_, i) => i), ticktext: slots },
+      zaxis: { ...AX, title: "Kp", range: [0, 9] },
+      aspectratio: { x: 1.6, y: 1, z: 0.6 }, camera: { eye: { x: 1.4, y: -1.6, z: 0.9 } },
+    },
+  }, CFG);
+  // Official forecaster rationale, parsed hourly by the GitHub Action (falls back silently).
+  getJSON("data/latest/kp_3day.json").then((f) => {
+    document.getElementById("rationale").textContent = `NOAA (${f.issued}): ${f.rationale}`;
+  }).catch(() => {});
+}
+
+// ---- Aurora globe -------------------------------------------------------
+async function auroraChart() {
+  const d = await getJSON(SWPC + "json/ovation_aurora_latest.json");
+  const pts = d.coordinates.filter((c) => c[2] >= 3);
+  const lon = pts.map((c) => (c[0] > 180 ? c[0] - 360 : c[0]));
+  Plotly.newPlot("aurora", [{
+    type: "scattergeo", lon, lat: pts.map((c) => c[1]),
+    marker: { size: 3, color: pts.map((c) => c[2]), colorscale: [[0, "rgba(46,204,113,0.15)"], [0.3, "#2ecc71"], [0.7, "#f1c40f"], [1, "#e74c3c"]], cmin: 0, cmax: 60, colorbar: { title: "%", thickness: 10 } },
+    text: pts.map((c) => `${c[2]}%`), hoverinfo: "text",
+  }], {
+    ...BASE,
+    geo: { projection: { type: "orthographic", rotation: { lon: 100, lat: 55 } }, bgcolor: "rgba(0,0,0,0)",
+           showocean: true, oceancolor: "#0e1a33", showland: true, landcolor: "#1d2a45", showcountries: true, countrycolor: "#33476e",
+           coastlinecolor: "#4a6190", lataxis: { showgrid: true, gridcolor: "#24304f" }, lonaxis: { showgrid: true, gridcolor: "#24304f" } },
+    annotations: [{ text: `Forecast for ${d["Forecast Time"].replace("T", " ").slice(0, 16)} UTC`, showarrow: false, x: 0, y: 0, xref: "paper", yref: "paper", font: { color: "#8a93ad" } }],
+  }, CFG);
+}
+
+// ---- IMF 3D trajectory --------------------------------------------------
+function imfChart(mag, wind) {
+  const since = Date.now() - 24 * 3600e3;
+  const speed = new Map(wind.filter((r) => r.active && r.proton_speed != null).map((r) => [r.time_tag, r.proton_speed]));
+  const rows = mag.filter((r) => r.active && r.bz_gsm != null && utc(r.time_tag) >= since).reverse();
+  const t = rows.map((r) => utc(r.time_tag));
+  Plotly.newPlot("imf3d", [{
+    type: "scatter3d", mode: "lines", x: t, y: rows.map((r) => r.by_gsm), z: rows.map((r) => r.bz_gsm),
+    line: { width: 4, color: rows.map((r) => speed.get(r.time_tag) ?? null), colorscale: "Plasma", colorbar: { title: "km/s", thickness: 10 } },
+    hovertemplate: "%{x|%H:%M} UTC<br>By %{y} nT<br>Bz %{z} nT<extra></extra>",
+  }], {
+    ...BASE,
+    scene: { xaxis: { ...AX, title: "time" }, yaxis: { ...AX, title: "By (nT)" }, zaxis: { ...AX, title: "Bz (nT)" },
+             aspectratio: { x: 2, y: 1, z: 1 }, camera: { eye: { x: 0.4, y: -2.2, z: 0.6 } } },
+  }, CFG);
+}
+
+// ---- Enlil vs observed --------------------------------------------------
+async function enlilChart(wind) {
+  const e = (await getJSON(SWPC + "json/enlil_time_series.json")).slice().reverse();
+  const obs = wind.filter((r) => r.active && r.proton_speed != null).reverse();
+  Plotly.newPlot("enlil", [
+    { x: e.map((r) => utc(r.time_tag)), y: e.map((r) => r.v_r), name: "Enlil forecast", line: { color: "#7fb2ff" } },
+    { x: obs.map((r) => utc(r.time_tag)), y: obs.map((r) => r.proton_speed), name: "Measured (L1)", line: { color: "#f4a259", width: 1 } },
+  ], {
+    ...BASE, margin: { l: 50, r: 10, t: 10, b: 40 },
+    xaxis: { ...AX }, yaxis: { ...AX, title: "km/s" }, legend: { orientation: "h", y: 1.08 },
+    shapes: [{ type: "line", x0: new Date(), x1: new Date(), yref: "paper", y0: 0, y1: 1, line: { color: "#8a93ad", dash: "dot" } }],
+  }, CFG);
+}
+
+// ---- Archive 3D scatter -------------------------------------------------
+async function histChart() {
+  const files = await getJSON("data/history/index.json");
+  const rows = [];
+  for (const f of files) {
+    const [head, ...lines] = (await getText("data/history/" + f)).trim().split("\n");
+    const keys = head.split(",");
+    lines.forEach((l) => rows.push(Object.fromEntries(l.split(",").map((v, i) => [keys[i], v]))));
+  }
+  const ok = rows.filter((r) => r.speed && r.density && r.bz_gsm);
+  Plotly.newPlot("hist3d", [{
+    type: "scatter3d", mode: "markers", x: ok.map((r) => +r.speed), y: ok.map((r) => +r.density), z: ok.map((r) => +r.bz_gsm),
+    text: ok.map((r) => `${r.time_utc}<br>Kp ${r.kp} · Dst ${r.dst}`), hoverinfo: "text",
+    marker: { size: 4, color: ok.map((r) => +r.kp), colorscale: KP_SCALE, cmin: 0, cmax: 9, colorbar: { title: "Kp", thickness: 10 } },
+  }], {
+    ...BASE,
+    scene: { xaxis: { ...AX, title: "speed (km/s)" }, yaxis: { ...AX, title: "density (p/cm³)" }, zaxis: { ...AX, title: "Bz (nT)" } },
+    annotations: ok.length < 24 ? [{ text: `${ok.length} hourly point(s) so far`, showarrow: false, x: 0, y: 1, xref: "paper", yref: "paper", font: { color: "#8a93ad" } }] : [],
+  }, CFG);
+}
+
+// ---- Boot ---------------------------------------------------------------
+(async () => {
+  kpChart().catch((e) => show("kp3d", e));
+  auroraChart().catch((e) => show("aurora", e));
+  histChart().catch((e) => show("hist3d", e));
+  try {
+    const [mag, wind] = await Promise.all([getJSON(SWPC + "json/rtsw/rtsw_mag_1m.json"), getJSON(SWPC + "json/rtsw/rtsw_wind_1m.json")]);
+    badges(mag, wind).catch(console.error);
+    imfChart(mag, wind);
+    enlilChart(wind).catch((e) => show("enlil", e));
+  } catch (e) { show("imf3d", e); show("enlil", e); }
+})();
+</script>
+</body>
+</html>
