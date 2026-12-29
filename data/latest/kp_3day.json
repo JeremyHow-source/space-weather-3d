@@ -1,9 +1,9 @@
 {
- "issued": "2026 Dec 28 1230 UTC",
+ "issued": "2026 Dec 29 0030 UTC",
  "days": [
-  "Dec 28",
   "Dec 29",
-  "Dec 30"
+  "Dec 30",
+  "Dec 31"
  ],
  "slots": [
   "00-03UT",
@@ -17,44 +17,44 @@
  ],
  "kp": [
   [
-   1.0,
    1.67,
-   1.67
+   1.67,
+   2.33
+  ],
+  [
+   1.67,
+   1.33,
+   2.67
+  ],
+  [
+   1.67,
+   1.33,
+   2.67
   ],
   [
    1.33,
-   1.67,
-   1.33
+   1.33,
+   2.33
   ],
   [
    0.67,
    1.67,
-   1.33
+   2.33
   ],
   [
-   1.33,
-   1.33,
-   1.33
-  ],
-  [
-   1.33,
    0.67,
-   1.67
-  ],
-  [
    1.33,
-   0.67,
-   1.33
+   2.33
   ],
   [
    1.67,
    1.67,
-   1.67
+   2.33
   ],
   [
    1.67,
-   1.67,
-   1.33
+   1.33,
+   2.0
   ]
  ],
  "rationale": "No G1 (Minor) or greater geomagnetic storms are expected. No significant transient or recurrent solar wind features are forecast."
