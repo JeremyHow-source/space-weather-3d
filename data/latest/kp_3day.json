@@ -1,5 +1,5 @@
 {
- "issued": "2026 Dec 30 0030 UTC",
+ "issued": "2026 Dec 30 1230 UTC",
  "days": [
   "Dec 30",
   "Dec 31",
@@ -17,45 +17,45 @@
  ],
  "kp": [
   [
+   2.0,
+   1.67,
+   2.33
+  ],
+  [
+   3.67,
+   1.33,
+   2.67
+  ],
+  [
    4.0,
-   2.33,
+   1.33,
+   2.67
+  ],
+  [
+   1.67,
+   1.33,
    2.33
   ],
   [
    4.67,
-   3.33,
-   2.0
-  ],
-  [
-   3.0,
-   3.67,
-   2.0
-  ],
-  [
-   2.33,
-   2.33,
-   2.0
-  ],
-  [
-   2.33,
-   2.33,
-   2.0
-  ],
-  [
-   2.67,
-   2.33,
-   2.0
-  ],
-  [
-   3.0,
-   2.33,
-   2.0
-  ],
-  [
-   3.33,
-   2.0,
+   1.67,
    2.33
+  ],
+  [
+   0.67,
+   1.33,
+   2.33
+  ],
+  [
+   1.67,
+   1.67,
+   2.33
+  ],
+  [
+   1.67,
+   1.33,
+   2.0
   ]
  ],
- "rationale": "G1 (Minor) geomagnetic storming is likely on 30 Dec due to ongoing coronal hole high speed stream effects (CH HSS)."
+ "rationale": "G1 (Minor) geomagnetic storms are expected on 29 Dec."
 }
